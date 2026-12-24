@@ -1,0 +1,50 @@
+name: Build iFarmAgent Standalone 24/7 (.tipa)
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner"
+        type: choice
+        required: false
+        default: "macos-15-intel"
+        options:
+          - macos-15-intel
+          - macos-15
+  push:
+    paths:
+      - "common/**"
+      - "app/**"
+      - ".github/workflows/build-ifarm-agent.yml"
+
+jobs:
+  build-ifarm-agent:
+    name: "Build iFarmAgent-TrollStore.tipa"
+    runs-on: ${{ github.event.inputs.runner || 'macos-15-intel' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install prebuilt ldid (Procursus)
+        run: |
+          ARCH="$(uname -m)"
+          if [ "$ARCH" = "arm64" ]; then
+            LDID_ASSET="ldid_macosx_arm64"
+          else
+            LDID_ASSET="ldid_macosx_x86_64"
+          fi
+          curl -fsSL "https://github.com/ProcursusTeam/ldid/releases/download/v2.1.5-procursus8/${LDID_ASSET}" -o /tmp/ldid
+          chmod +x /tmp/ldid
+          sudo mkdir -p /usr/local/bin
+          sudo mv /tmp/ldid /usr/local/bin/ldid
+
+      - name: Build iFarmAgent-TrollStore.tipa
+        run: |
+          chmod +x app/build-tipa.sh
+          ./app/build-tipa.sh "$GITHUB_WORKSPACE/dist"
+
+      - name: Upload iFarmAgent-TrollStore.tipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: iFarmAgent-TrollStore-tipa
+          path: dist/iFarmAgent-TrollStore.tipa
