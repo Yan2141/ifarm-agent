@@ -99,7 +99,7 @@ static NSString *currentLanIP(void) {
         api.running ? @"ON" : @"OFF", api.httpPort, (unsigned long long)api.totalHttpRequests,
         api.mjpegPort,
         hid.running ? @"ON" : @"OFF", hid.port,
-        (unsigned long long)hid.activeSenderID,
+        (unsigned long long)hid.senderID,
         hid.hasRealSenderID ? @"Thật" : @"Chạm màn 1 lần",
         (unsigned long long)hid.totalEventsDispatched];
 }

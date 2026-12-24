@@ -2,7 +2,7 @@
 #import "../common/IFarmHidTouchCore.h"
 
 #import <CoreGraphics/CoreGraphics.h>
-#import <IOSurface/IOSurface.h>
+#import <CoreVideo/CoreVideo.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach/mach_time.h>
@@ -26,20 +26,40 @@ typedef IOHIDEventRef (*CreateKeyboardFn)(CFAllocatorRef, uint64_t, uint32_t, ui
 typedef void (*DispatchEventFn)(IOHIDEventSystemClientRef, IOHIDEventRef);
 
 typedef void (*CARenderServerRenderDisplayFn)(kern_return_t, CFStringRef, IOSurfaceRef, int, int);
+typedef IOSurfaceRef (*IOSurfCreateFn)(CFDictionaryRef);
+typedef kern_return_t (*IOSurfLockFn)(IOSurfaceRef, uint32_t, uint32_t *);
+typedef kern_return_t (*IOSurfUnlockFn)(IOSurfaceRef, uint32_t, uint32_t *);
+typedef void *(*IOSurfBaseFn)(IOSurfaceRef);
+typedef size_t (*IOSurfBprFn)(IOSurfaceRef);
 
 namespace {
 
-static CARenderServerRenderDisplayFn resolveCARenderServer(void) {
-    static CARenderServerRenderDisplayFn fn = nullptr;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        void *qc = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY);
-        if (qc) {
-            fn = (CARenderServerRenderDisplayFn)dlsym(qc, "CARenderServerRenderDisplay");
+struct SurfApi {
+    bool loaded = false;
+    CARenderServerRenderDisplayFn renderDisplay = nullptr;
+    IOSurfCreateFn create = nullptr;
+    IOSurfLockFn lock = nullptr;
+    IOSurfUnlockFn unlock = nullptr;
+    IOSurfBaseFn baseAddr = nullptr;
+    IOSurfBprFn bpr = nullptr;
+
+    void ensureLoaded() {
+        if (loaded) return;
+        loaded = true;
+        if (void *qc = dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_LAZY)) {
+            renderDisplay = (CARenderServerRenderDisplayFn)dlsym(qc, "CARenderServerRenderDisplay");
         }
-    });
-    return fn;
-}
+        if (void *io = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_LAZY)) {
+            create = (IOSurfCreateFn)dlsym(io, "IOSurfaceCreate");
+            lock = (IOSurfLockFn)dlsym(io, "IOSurfaceLock");
+            unlock = (IOSurfUnlockFn)dlsym(io, "IOSurfaceUnlock");
+            baseAddr = (IOSurfBaseFn)dlsym(io, "IOSurfaceGetBaseAddress");
+            bpr = (IOSurfBprFn)dlsym(io, "IOSurfaceGetBytesPerRow");
+        }
+    }
+};
+
+static SurfApi g_surfApi;
 
 struct HidKeyApi {
     bool loaded = false;
@@ -82,34 +102,35 @@ struct HidKeyApi {
 static HidKeyApi g_keyApi;
 
 static IOSurfaceRef createCaptureSurface(int w, int h) {
+    g_surfApi.ensureLoaded();
+    if (!g_surfApi.create) return nullptr;
     int bpr = ((w * 4) + 63) & ~63;
     NSDictionary *props = @{
-        (__bridge NSString *)kIOSurfaceWidth: @(w),
-        (__bridge NSString *)kIOSurfaceHeight: @(h),
-        (__bridge NSString *)kIOSurfaceBytesPerElement: @(4),
-        (__bridge NSString *)kIOSurfaceBytesPerRow: @(bpr),
-        (__bridge NSString *)kIOSurfaceAllocSize: @(bpr * h),
-        (__bridge NSString *)kIOSurfacePixelFormat: @(0x42475241) // 'BGRA'
+        @"IOSurfaceWidth": @(w),
+        @"IOSurfaceHeight": @(h),
+        @"IOSurfaceBytesPerElement": @(4),
+        @"IOSurfaceBytesPerRow": @(bpr),
+        @"IOSurfaceAllocSize": @(bpr * h),
+        @"IOSurfacePixelFormat": @(0x42475241) // 'BGRA'
     };
-    return IOSurfaceCreate((__bridge CFDictionaryRef)props);
+    return g_surfApi.create((__bridge CFDictionaryRef)props);
 }
 
 static NSData *captureScreenJpegOrPng(BOOL asPng, CGFloat scalePct, CGFloat jpegQuality) {
+    g_surfApi.ensureLoaded();
+    if (!g_surfApi.renderDisplay || !g_surfApi.lock || !g_surfApi.unlock || !g_surfApi.baseAddr || !g_surfApi.bpr) {
+        return nil;
+    }
     CGSize native = [UIScreen mainScreen].nativeBounds.size;
     int w = MAX(120, (int)llround(native.width));
     int h = MAX(120, (int)llround(native.height));
     IOSurfaceRef surf = createCaptureSurface(w, h);
     if (!surf) return nil;
 
-    CARenderServerRenderDisplayFn renderFn = resolveCARenderServer();
-    if (!renderFn) {
-        CFRelease(surf);
-        return nil;
-    }
-    renderFn(0, CFSTR("LCD"), surf, 0, 0);
-    IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL);
-    void *base = IOSurfaceGetBaseAddress(surf);
-    size_t bpr = IOSurfaceGetBytesPerRow(surf);
+    g_surfApi.renderDisplay(0, CFSTR("LCD"), surf, 0, 0);
+    g_surfApi.lock(surf, 1 /* kIOSurfaceLockReadOnly */, NULL);
+    void *base = g_surfApi.baseAddr(surf);
+    size_t bpr = g_surfApi.bpr(surf);
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGContextRef ctx = CGBitmapContextCreate(
@@ -118,7 +139,7 @@ static NSData *captureScreenJpegOrPng(BOOL asPng, CGFloat scalePct, CGFloat jpeg
     CGImageRef cgImg = ctx ? CGBitmapContextCreateImage(ctx) : NULL;
     if (ctx) CGContextRelease(ctx);
     CGColorSpaceRelease(cs);
-    IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
+    g_surfApi.unlock(surf, 1 /* kIOSurfaceLockReadOnly */, NULL);
     CFRelease(surf);
 
     if (!cgImg) return nil;
