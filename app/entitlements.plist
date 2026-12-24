@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>platform-application</key>
+    <true/>
+    <key>com.apple.private.security.no-sandbox</key>
+    <true/>
+    <key>com.apple.private.security.container-required</key>
+    <false/>
+    <key>com.apple.private.hid.client.event-dispatch</key>
+    <true/>
+    <key>com.apple.private.hid.client.event-monitor</key>
+    <true/>
+    <key>com.apple.private.skip-library-validation</key>
+    <true/>
+    <key>com.apple.private.screenrecording</key>
+    <true/>
+    <key>com.apple.private.avfoundation.screencapture</key>
+    <true/>
+    <key>com.apple.coremedia.allow-alternate-displays</key>
+    <true/>
+    <key>com.apple.QuartzCore.display</key>
+    <true/>
+    <key>com.apple.QuartzCore.display-mirroring</key>
+    <true/>
+    <key>com.apple.QuartzCore.global-capture</key>
+    <true/>
+    <key>com.apple.QuartzCore.secure-capture</key>
+    <true/>
+    <key>com.apple.QuartzCore.displayable-context</key>
+    <true/>
+    <key>com.apple.QuartzCore.secure-mode</key>
+    <true/>
+    <key>com.apple.private.network.socket-delegate</key>
+    <true/>
+    <key>com.apple.developer.networking.multicast</key>
+    <true/>
+    <key>com.apple.security.exception.mach-lookup.global-name</key>
+    <array>
+        <string>com.apple.CARenderServer</string>
+        <string>com.apple.mediaserverd</string>
+        <string>com.apple.backboard.display.services</string>
+        <string>com.apple.coremedia.figcapture</string>
+        <string>com.apple.accessibility.AXSpringBoardServer</string>
+        <string>com.apple.springboard.services</string>
+    </array>
+    <key>com.apple.security.exception.iokit-user-client-class</key>
+    <array>
+        <string>IOSurfaceRootUserClient</string>
+        <string>IOMobileFramebufferUserClient</string>
+    </array>
+    <key>com.apple.private.tcc.allow</key>
+    <array>
+        <string>kTCCServiceScreenCapture</string>
+        <string>kTCCServiceLocalNetwork</string>
+    </array>
+    <key>get-task-allow</key>
+    <true/>
+    <key>task_for_pid-allow</key>
+    <true/>
+</dict>
+</plist>
