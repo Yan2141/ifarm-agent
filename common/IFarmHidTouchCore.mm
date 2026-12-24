@@ -787,6 +787,12 @@ static void triggerChinaWlanAndLocalNetworkPermissionOnce(void) {
             snprintf(resp, sizeof(resp), "0;;%.6f\r\n", (double)sc);
             return std::string(resp);
         }
+        if (sub == 4) {
+            if (!g_hasRealSenderID.load() && g_dispatchClient) {
+                refreshLiveDigitizerSenderID(g_dispatchClient);
+            }
+            return g_hasRealSenderID.load() ? "0;;SENDER_REAL\r\n" : "0;;SENDER_FALLBACK\r\n";
+        }
         return "0;;iFarmHID\r\n";
     }
 
