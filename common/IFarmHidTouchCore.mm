@@ -933,6 +933,15 @@ static void triggerChinaWlanAndLocalNetworkPermissionOnce(void) {
     CFRelease(parent);
 }
 
+- (void)dispatchPointTouchPhase:(int)phase x:(CGFloat)x y:(CGFloat)y {
+    int p = (phase == 1 || phase == 2) ? phase : 0;
+    int ix = (int)llround(MAX(0.0, x) * 10.0);
+    int iy = (int)llround(MAX(0.0, y) * 10.0);
+    char pkt[32];
+    snprintf(pkt, sizeof(pkt), "101%d01%05d%05d", p, ix, iy);
+    [self processLine:std::string(pkt)];
+}
+
 - (void)performSelfTestTap {
     CGFloat cx = self.nativeScreenSize.width * 0.5;
     CGFloat cy = self.nativeScreenSize.height * 0.5;

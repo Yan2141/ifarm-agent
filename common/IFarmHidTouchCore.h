@@ -27,6 +27,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Gửi nhanh 1 cú tap tự kiểm tra ở giữa màn hình
 - (void)performSelfTestTap;
 
+// Gửi trực tiếp 1 sự kiện chạm HID theo tọa độ điểm UIKit (phase: 1=Down, 2=Move, 0=Up)
+- (void)dispatchPointTouchPhase:(int)phase x:(CGFloat)x y:(CGFloat)y;
+
 @end
 
 NS_ASSUME_NONNULL_END
