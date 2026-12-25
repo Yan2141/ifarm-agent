@@ -36,6 +36,10 @@
     <true/>
     <key>com.apple.developer.networking.multicast</key>
     <true/>
+    <key>com.apple.UIKit.pasteboard-access</key>
+    <true/>
+    <key>com.apple.pasteboard.system-access</key>
+    <true/>
     <key>com.apple.security.exception.mach-lookup.global-name</key>
     <array>
         <string>com.apple.CARenderServer</string>
@@ -44,6 +48,7 @@
         <string>com.apple.coremedia.figcapture</string>
         <string>com.apple.accessibility.AXSpringBoardServer</string>
         <string>com.apple.springboard.services</string>
+        <string>com.apple.pasteboard.pasted</string>
     </array>
     <key>com.apple.security.exception.iokit-user-client-class</key>
     <array>

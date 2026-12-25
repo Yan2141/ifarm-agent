@@ -97,6 +97,110 @@ struct HidKeyApi {
             CFRelease(up);
         }
     }
+
+    void sendHidKey(uint32_t usage, bool shift = false, bool cmd = false, int holdMs = 14) {
+        ensureLoaded();
+        if (!client || !createKeyboard || !dispatchEvent || usage == 0) return;
+        const uint32_t kPageKeyboard = 0x07;
+        auto emitKey = [&](uint32_t u, bool down) {
+            IOHIDEventRef ev = createKeyboard(kCFAllocatorDefault, mach_absolute_time(), kPageKeyboard, u, down, 0);
+            if (ev) {
+                dispatchEvent(client, ev);
+                CFRelease(ev);
+            }
+        };
+        if (cmd) { emitKey(0xE3, true); usleep(6000); }
+        if (shift) { emitKey(0xE1, true); usleep(4000); }
+        emitKey(usage, true);
+        usleep((useconds_t)(holdMs * 1000));
+        emitKey(usage, false);
+        if (shift) { usleep(4000); emitKey(0xE1, false); }
+        if (cmd) { usleep(6000); emitKey(0xE3, false); }
+        usleep(8000);
+    }
+
+    static bool mapCharToHid(unichar ch, uint32_t &usageOut, bool &shiftOut) {
+        shiftOut = false;
+        if (ch >= 'a' && ch <= 'z') { usageOut = 0x04 + (uint32_t)(ch - 'a'); return true; }
+        if (ch >= 'A' && ch <= 'Z') { usageOut = 0x04 + (uint32_t)(ch - 'A'); shiftOut = true; return true; }
+        if (ch >= '1' && ch <= '9') { usageOut = 0x1E + (uint32_t)(ch - '1'); return true; }
+        if (ch == '0') { usageOut = 0x27; return true; }
+        switch (ch) {
+            case '\n': case '\r': case 0xE006: case 0xE007: usageOut = 0x28; return true;
+            case 0x1B: case 0xE00C: usageOut = 0x29; return true;
+            case '\b': case 0x7F: case 0xE003: usageOut = 0x2A; return true;
+            case '\t': case 0xE004: usageOut = 0x2B; return true;
+            case ' ': usageOut = 0x2C; return true;
+            case '-': usageOut = 0x2D; return true;
+            case '_': usageOut = 0x2D; shiftOut = true; return true;
+            case '=': usageOut = 0x2E; return true;
+            case '+': usageOut = 0x2E; shiftOut = true; return true;
+            case '[': usageOut = 0x2F; return true;
+            case '{': usageOut = 0x2F; shiftOut = true; return true;
+            case ']': usageOut = 0x30; return true;
+            case '}': usageOut = 0x30; shiftOut = true; return true;
+            case '\\': usageOut = 0x31; return true;
+            case '|': usageOut = 0x31; shiftOut = true; return true;
+            case ';': usageOut = 0x33; return true;
+            case ':': usageOut = 0x33; shiftOut = true; return true;
+            case '\'': usageOut = 0x34; return true;
+            case '"': usageOut = 0x34; shiftOut = true; return true;
+            case '`': usageOut = 0x35; return true;
+            case '~': usageOut = 0x35; shiftOut = true; return true;
+            case ',': usageOut = 0x36; return true;
+            case '<': usageOut = 0x36; shiftOut = true; return true;
+            case '.': usageOut = 0x37; return true;
+            case '>': usageOut = 0x37; shiftOut = true; return true;
+            case '/': usageOut = 0x38; return true;
+            case '?': usageOut = 0x38; shiftOut = true; return true;
+            case '!': usageOut = 0x1E; shiftOut = true; return true;
+            case '@': usageOut = 0x1F; shiftOut = true; return true;
+            case '#': usageOut = 0x20; shiftOut = true; return true;
+            case '$': usageOut = 0x21; shiftOut = true; return true;
+            case '%': usageOut = 0x22; shiftOut = true; return true;
+            case '^': usageOut = 0x23; shiftOut = true; return true;
+            case '&': usageOut = 0x24; shiftOut = true; return true;
+            case '*': usageOut = 0x25; shiftOut = true; return true;
+            case '(': usageOut = 0x26; shiftOut = true; return true;
+            case ')': usageOut = 0x27; shiftOut = true; return true;
+            case 0xE017: usageOut = 0x4C; return true; // Forward Delete
+            case 0xE014: usageOut = 0x4F; return true; // Right Arrow
+            case 0xE012: usageOut = 0x50; return true; // Left Arrow
+            case 0xE015: usageOut = 0x51; return true; // Down Arrow
+            case 0xE013: usageOut = 0x52; return true; // Up Arrow
+            default: return false;
+        }
+    }
+
+    void typeText(NSString *text) {
+        if (text.length == 0) return;
+        // Kiểm tra xem có ký tự Unicode ngoài ASCII (tiếng Việt có dấu, emoji...) hoặc chuỗi dán dài không
+        BOOL hasNonAscii = NO;
+        for (NSUInteger i = 0; i < text.length; ++i) {
+            unichar ch = [text characterAtIndex:i];
+            uint32_t u = 0; bool sh = false;
+            if (!mapCharToHid(ch, u, sh)) {
+                hasNonAscii = YES;
+                break;
+            }
+        }
+        if (hasNonAscii || text.length > 24) {
+            // Ghi vào Pasteboard hệ thống rồi gửi tổ hợp Cmd+V qua HID Keyboard (gõ được tiếng Việt & dán cực nhanh)
+            dispatch_sync(dispatch_get_main_queue(), ^{
+                [UIPasteboard generalPasteboard].string = text;
+            });
+            usleep(40000);
+            sendHidKey(0x19, false, true, 22); // Cmd + V
+            return;
+        }
+        for (NSUInteger i = 0; i < text.length; ++i) {
+            unichar ch = [text characterAtIndex:i];
+            uint32_t u = 0; bool sh = false;
+            if (mapCharToHid(ch, u, sh)) {
+                sendHidKey(u, sh, false, 12);
+            }
+        }
+    }
 };
 
 static HidKeyApi g_keyApi;
@@ -175,6 +279,127 @@ static BOOL openAppByBundleId(NSString *bundleId) {
         (void)ex;
     }
     return NO;
+}
+
+static NSString *copyFrontmostBundleId(void) {
+    typedef CFStringRef (*SBSCopyFrontmostFn)(void);
+    static SBSCopyFrontmostFn fn = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (h) {
+            fn = (SBSCopyFrontmostFn)dlsym(h, "SBSCopyFrontmostApplicationDisplayIdentifier");
+        }
+    });
+    if (fn) {
+        CFStringRef cf = fn();
+        if (cf) {
+            NSString *res = (__bridge_transfer NSString *)cf;
+            if (res.length > 0) return res;
+        }
+    }
+    return @"com.apple.springboard";
+}
+
+static BOOL terminateAppByBundleId(NSString *bundleId) {
+    if (bundleId.length == 0) return NO;
+    if ([bundleId isEqualToString:@"com.apple.springboard"] ||
+        [bundleId isEqualToString:@"com.ifarm.agent"]) {
+        return NO;
+    }
+    typedef void (*BKSTerminateFn)(CFStringRef, int, Boolean, CFStringRef);
+    static BKSTerminateFn bksTerm = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
+        if (h) {
+            bksTerm = (BKSTerminateFn)dlsym(h, "BKSTerminateApplicationForReasonAndReportWithDescription");
+        }
+    });
+    if (bksTerm) {
+        bksTerm((__bridge CFStringRef)bundleId, 1, false, CFSTR("iFarmAgent terminate"));
+        return YES;
+    }
+    return NO;
+}
+
+static BOOL springBoardLockDevice(void) {
+    typedef void (*SBSLockFn)(void);
+    static SBSLockFn fn = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (h) fn = (SBSLockFn)dlsym(h, "SBSLockDevice");
+    });
+    if (fn) { fn(); return YES; }
+    return NO;
+}
+
+static BOOL springBoardUndimScreen(void) {
+    typedef void (*SBSUndimFn)(void);
+    static SBSUndimFn fn = nullptr;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (h) fn = (SBSUndimFn)dlsym(h, "SBSUndimScreen");
+    });
+    if (fn) { fn(); return YES; }
+    return NO;
+}
+
+static void executeW3cPointerActions(NSDictionary *jsonBody) {
+    NSArray *actionsList = [jsonBody[@"actions"] isKindOfClass:[NSArray class]] ? jsonBody[@"actions"] : nil;
+    if (actionsList.count == 0) return;
+    IFarmHidTouchServer *hid = [IFarmHidTouchServer sharedServer];
+    for (id groupObj in actionsList) {
+        if (![groupObj isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *group = (NSDictionary *)groupObj;
+        NSArray *steps = [group[@"actions"] isKindOfClass:[NSArray class]] ? group[@"actions"] : nil;
+        if (steps.count == 0) continue;
+
+        CGFloat curX = 0, curY = 0;
+        BOOL isDown = NO;
+        for (id stepObj in steps) {
+            if (![stepObj isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *st = (NSDictionary *)stepObj;
+            NSString *type = [st[@"type"] isKindOfClass:[NSString class]] ? st[@"type"] : @"";
+            if ([type isEqualToString:@"pointerMove"]) {
+                CGFloat nx = [st[@"x"] doubleValue];
+                CGFloat ny = [st[@"y"] doubleValue];
+                int durMs = [st[@"duration"] intValue];
+                if (isDown && durMs > 15) {
+                    int nSteps = MAX(2, MIN(45, durMs / 16));
+                    CGFloat sx = curX, sy = curY;
+                    int stepUs = (durMs * 1000) / nSteps;
+                    for (int i = 1; i <= nSteps; ++i) {
+                        CGFloat t = (CGFloat)i / (CGFloat)nSteps;
+                        CGFloat ix = sx + (nx - sx) * t;
+                        CGFloat iy = sy + (ny - sy) * t;
+                        [hid dispatchPointTouchPhase:2 x:ix y:iy];
+                        usleep((useconds_t)stepUs);
+                    }
+                } else if (isDown) {
+                    [hid dispatchPointTouchPhase:2 x:nx y:ny];
+                }
+                curX = nx;
+                curY = ny;
+            } else if ([type isEqualToString:@"pointerDown"]) {
+                isDown = YES;
+                [hid dispatchPointTouchPhase:1 x:curX y:curY];
+            } else if ([type isEqualToString:@"pointerUp"]) {
+                if (isDown) {
+                    [hid dispatchPointTouchPhase:0 x:curX y:curY];
+                    isDown = NO;
+                }
+            } else if ([type isEqualToString:@"pause"]) {
+                int durMs = [st[@"duration"] intValue];
+                if (durMs > 0) usleep((useconds_t)(MIN(durMs, 5000) * 1000));
+            }
+        }
+        if (isDown) {
+            [hid dispatchPointTouchPhase:0 x:curX y:curY];
+        }
+    }
 }
 
 static BOOL openUrlString(NSString *urlStr) {
@@ -410,8 +635,14 @@ static void sendHttpJson(int fd, int statusCode, NSDictionary *obj) {
     } else if ([path hasSuffix:@"/wda/homescreen"]) {
         g_keyApi.pressButton(0x0C, 0x40, 50); // Home button
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
-    } else if ([path hasSuffix:@"/wda/lock"] || [path hasSuffix:@"/wda/unlock"]) {
-        g_keyApi.pressButton(0x0C, 0x30, 60); // Power/Lock button
+    } else if ([path hasSuffix:@"/wda/lock"]) {
+        if (!springBoardLockDevice()) {
+            g_keyApi.pressButton(0x0C, 0x30, 60); // Fallback Power button nếu không có SBSLockDevice
+        }
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/wda/unlock"]) {
+        springBoardUndimScreen();
+        g_keyApi.pressButton(0x0C, 0x40, 50); // Home button để đánh thức & mở khóa màn hình
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
     } else if ([path hasSuffix:@"/wda/pressButton"]) {
         NSString *btn = [jsonBody[@"name"] isKindOfClass:[NSString class]] ? [jsonBody[@"name"] lowercaseString] : @"home";
@@ -420,14 +651,77 @@ static void sendHttpJson(int fd, int statusCode, NSDictionary *obj) {
         else if ([btn isEqualToString:@"lock"]) g_keyApi.pressButton(0x0C, 0x30, 55);
         else g_keyApi.pressButton(0x0C, 0x40, 50);
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/actions"]) {
+        executeW3cPointerActions(jsonBody);
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/wda/tap/0"]) {
+        CGFloat tx = [jsonBody[@"x"] doubleValue];
+        CGFloat ty = [jsonBody[@"y"] doubleValue];
+        IFarmHidTouchServer *hid = [IFarmHidTouchServer sharedServer];
+        [hid dispatchPointTouchPhase:1 x:tx y:ty];
+        usleep(22000);
+        [hid dispatchPointTouchPhase:0 x:tx y:ty];
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/wda/dragfromtoforduration"]) {
+        CGFloat fx = [jsonBody[@"fromX"] doubleValue];
+        CGFloat fy = [jsonBody[@"fromY"] doubleValue];
+        CGFloat tx = [jsonBody[@"toX"] doubleValue];
+        CGFloat ty = [jsonBody[@"toY"] doubleValue];
+        int durMs = MAX(60, MIN(3000, (int)llround([jsonBody[@"duration"] doubleValue] * 1000.0)));
+        IFarmHidTouchServer *hid = [IFarmHidTouchServer sharedServer];
+        [hid dispatchPointTouchPhase:1 x:fx y:fy];
+        int nSteps = MAX(3, MIN(40, durMs / 16));
+        int stepUs = (durMs * 1000) / nSteps;
+        for (int i = 1; i <= nSteps; ++i) {
+            CGFloat t = (CGFloat)i / (CGFloat)nSteps;
+            [hid dispatchPointTouchPhase:2 x:(fx + (tx - fx) * t) y:(fy + (ty - fy) * t)];
+            usleep((useconds_t)stepUs);
+        }
+        [hid dispatchPointTouchPhase:0 x:tx y:ty];
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
     } else if ([path hasSuffix:@"/wda/apps/launch"]) {
         NSString *bid = [jsonBody[@"bundleId"] isKindOfClass:[NSString class]] ? jsonBody[@"bundleId"] : @"";
         BOOL ok = openAppByBundleId(bid);
         sendHttpJson(cfd, ok ? 200 : 500, @{@"sessionId": sid, @"value": ok ? [NSNull null] : @{@"error": @"launch_failed"}});
+    } else if ([path hasSuffix:@"/wda/apps/terminate"]) {
+        NSString *bid = [jsonBody[@"bundleId"] isKindOfClass:[NSString class]] ? jsonBody[@"bundleId"] : @"";
+        BOOL ok = terminateAppByBundleId(bid);
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": @(ok)});
     } else if ([path hasSuffix:@"/url"]) {
         NSString *u = [jsonBody[@"url"] isKindOfClass:[NSString class]] ? jsonBody[@"url"] : @"";
         openUrlString(u);
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/wda/keys"] || [path hasSuffix:@"/wda/actionKeys1"]) {
+        NSMutableString *joined = [NSMutableString string];
+        id val = jsonBody[@"value"];
+        if ([val isKindOfClass:[NSArray class]]) {
+            for (id item in (NSArray *)val) {
+                if ([item isKindOfClass:[NSString class]]) [joined appendString:(NSString *)item];
+            }
+        } else if ([val isKindOfClass:[NSString class]]) {
+            [joined appendString:(NSString *)val];
+        }
+        if (joined.length > 0) {
+            g_keyApi.typeText(joined);
+        }
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/wda/copy"]) {
+        g_keyApi.sendHidKey(0x06, false, true, 22); // Cmd + C
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
+    } else if ([path hasSuffix:@"/orientation"]) {
+        if ([method isEqualToString:@"POST"]) {
+            NSString *ori = [jsonBody[@"orientation"] isKindOfClass:[NSString class]]
+                                ? [jsonBody[@"orientation"] uppercaseString]
+                                : @"PORTRAIT";
+            NSInteger targetOri = [ori containsString:@"LANDSCAPE"] ? UIDeviceOrientationLandscapeLeft : UIDeviceOrientationPortrait;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [[UIDevice currentDevice] setValue:@(targetOri) forKey:@"orientation"];
+            });
+            sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": ori});
+        } else {
+            NSString *cur = (ptSize.width > ptSize.height) ? @"LANDSCAPE" : @"PORTRAIT";
+            sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": cur});
+        }
     } else if ([path hasSuffix:@"/wda/setPasteboard"] || [path hasSuffix:@"/wda/pushPasteboard"]) {
         NSString *b64 = [jsonBody[@"content"] isKindOfClass:[NSString class]] ? jsonBody[@"content"] : @"";
         NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
@@ -450,7 +744,8 @@ static void sendHttpJson(int fd, int statusCode, NSDictionary *obj) {
         if (st[@"mjpegServerScreenshotQuality"]) _mjpegQuality.store(MAX(10, MIN(95, [st[@"mjpegServerScreenshotQuality"] intValue])));
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": st});
     } else if ([path hasSuffix:@"/wda/activeAppInfo"]) {
-        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": @{@"bundleId": @"com.ifarm.agent", @"pid": @(getpid())}});
+        NSString *frontBid = copyFrontmostBundleId();
+        sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": @{@"bundleId": frontBid, @"pid": @(getpid())}});
     } else {
         sendHttpJson(cfd, 200, @{@"sessionId": sid, @"value": [NSNull null]});
     }
