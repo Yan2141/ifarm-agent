@@ -14,6 +14,7 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <signal.h>
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -307,10 +308,28 @@ static BOOL terminateAppByBundleId(NSString *bundleId) {
         [bundleId isEqualToString:@"com.ifarm.agent"]) {
         return NO;
     }
+    BOOL killed = NO;
+    // 1. Cách trực tiếp và chắc chắn nhất trên TrollStore (platform-application + no-sandbox): lấy PID theo bundleId rồi gửi SIGKILL
+    typedef BOOL (*SBSPidForBidFn)(CFStringRef, pid_t *);
+    static SBSPidForBidFn sbsPidFn = nullptr;
+    static dispatch_once_t oncePid;
+    dispatch_once(&oncePid, ^{
+        void *h = dlopen("/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices", RTLD_LAZY);
+        if (h) sbsPidFn = (SBSPidForBidFn)dlsym(h, "SBSProcessIDForDisplayIdentifier");
+    });
+    if (sbsPidFn) {
+        pid_t targetPid = 0;
+        if (sbsPidFn((__bridge CFStringRef)bundleId, &targetPid) && targetPid > 1 && targetPid != getpid()) {
+            if (kill(targetPid, SIGKILL) == 0) {
+                killed = YES;
+            }
+        }
+    }
+    // 2. Gọi thêm BKSTerminateApplication để SpringBoard dọn sạch snapshot & trạng thái app
     typedef void (*BKSTerminateFn)(CFStringRef, int, Boolean, CFStringRef);
     static BKSTerminateFn bksTerm = nullptr;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    static dispatch_once_t onceBks;
+    dispatch_once(&onceBks, ^{
         void *h = dlopen("/System/Library/PrivateFrameworks/BackBoardServices.framework/BackBoardServices", RTLD_LAZY);
         if (h) {
             bksTerm = (BKSTerminateFn)dlsym(h, "BKSTerminateApplicationForReasonAndReportWithDescription");
@@ -318,9 +337,9 @@ static BOOL terminateAppByBundleId(NSString *bundleId) {
     });
     if (bksTerm) {
         bksTerm((__bridge CFStringRef)bundleId, 1, false, CFSTR("iFarmAgent terminate"));
-        return YES;
+        killed = YES;
     }
-    return NO;
+    return killed;
 }
 
 static BOOL springBoardLockDevice(void) {
