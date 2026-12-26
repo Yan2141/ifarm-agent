@@ -110,12 +110,22 @@ static NSString *currentLanIP(void) {
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) AVAudioEngine *audioEngine;
 @property (nonatomic, strong) AVAudioPlayerNode *silentPlayer;
+@property (nonatomic, strong) AVAudioPCMBuffer *silentBuffer;
+@property (nonatomic, strong) NSTimer *audioWatchdogTimer;
+@property (nonatomic, assign) BOOL audioInterrupted;
+@property (nonatomic, assign) BOOL audioObserversRegistered;
 @end
 
 @implementation IFarmAgentDelegate
 
-- (void)startSilentBackgroundKeepAlive {
+- (void)rebuildSilentAudioEngine {
     @try {
+        if (self.silentPlayer) {
+            [self.silentPlayer stop];
+        }
+        if (self.audioEngine) {
+            [self.audioEngine stop];
+        }
         AVAudioSession *sess = [AVAudioSession sharedInstance];
         [sess setCategory:AVAudioSessionCategoryPlayback
               withOptions:AVAudioSessionCategoryOptionMixWithOthers
@@ -126,6 +136,7 @@ static NSString *currentLanIP(void) {
         AVAudioPCMBuffer *buf = [[AVAudioPCMBuffer alloc] initWithPCMFormat:fmt frameCapacity:8000];
         buf.frameLength = 8000;
         memset(buf.floatChannelData[0], 0, 8000 * sizeof(float));
+        self.silentBuffer = buf;
 
         self.audioEngine = [[AVAudioEngine alloc] init];
         self.silentPlayer = [[AVAudioPlayerNode alloc] init];
@@ -133,10 +144,91 @@ static NSString *currentLanIP(void) {
         [self.audioEngine connect:self.silentPlayer to:self.audioEngine.mainMixerNode format:fmt];
         self.audioEngine.mainMixerNode.outputVolume = 0.0f;
         [self.audioEngine startAndReturnError:nil];
-        [self.silentPlayer scheduleBuffer:buf atTime:nil options:AVAudioPlayerNodeBufferLoops completionHandler:nil];
+        [self.silentPlayer scheduleBuffer:self.silentBuffer atTime:nil options:AVAudioPlayerNodeBufferLoops completionHandler:nil];
         [self.silentPlayer play];
     } @catch (NSException *ex) {
         (void)ex;
+    }
+}
+
+- (void)ensureSilentAudioRunning {
+    if (self.audioInterrupted) return;
+    @try {
+        if (!self.audioEngine || !self.silentPlayer || !self.silentBuffer) {
+            [self rebuildSilentAudioEngine];
+            return;
+        }
+        if (self.audioEngine.isRunning && self.silentPlayer.isPlaying) {
+            return; // Đang chạy bình thường -> không làm gì (0% CPU/RAM)
+        }
+        AVAudioSession *sess = [AVAudioSession sharedInstance];
+        [sess setCategory:AVAudioSessionCategoryPlayback
+              withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                    error:nil];
+        [sess setActive:YES error:nil];
+
+        NSError *err = nil;
+        if (!self.audioEngine.isRunning) {
+            [self.audioEngine startAndReturnError:&err];
+        }
+        if (err || !self.audioEngine.isRunning) {
+            [self rebuildSilentAudioEngine];
+            return;
+        }
+        if (!self.silentPlayer.isPlaying) {
+            [self.silentPlayer stop];
+            [self.silentPlayer scheduleBuffer:self.silentBuffer atTime:nil options:AVAudioPlayerNodeBufferLoops completionHandler:nil];
+            [self.silentPlayer play];
+        }
+    } @catch (NSException *ex) {
+        (void)ex;
+    }
+}
+
+- (void)handleAudioInterruption:(NSNotification *)note {
+    NSDictionary *info = note.userInfo;
+    AVAudioSessionInterruptionType type =
+        (AVAudioSessionInterruptionType)[info[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+    if (type == AVAudioSessionInterruptionTypeBegan) {
+        self.audioInterrupted = YES;
+    } else if (type == AVAudioSessionInterruptionTypeEnded) {
+        self.audioInterrupted = NO;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self ensureSilentAudioRunning];
+        });
+    }
+}
+
+- (void)handleMediaServicesReset:(NSNotification *)note {
+    (void)note;
+    self.audioInterrupted = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self rebuildSilentAudioEngine];
+    });
+}
+
+- (void)startSilentBackgroundKeepAlive {
+    [self rebuildSilentAudioEngine];
+
+    if (!self.audioObserversRegistered) {
+        self.audioObserversRegistered = YES;
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self
+               selector:@selector(handleAudioInterruption:)
+                   name:AVAudioSessionInterruptionNotification
+                 object:[AVAudioSession sharedInstance]];
+        [nc addObserver:self
+               selector:@selector(handleMediaServicesReset:)
+                   name:AVAudioSessionMediaServicesWereResetNotification
+                 object:[AVAudioSession sharedInstance]];
+    }
+
+    if (!self.audioWatchdogTimer) {
+        self.audioWatchdogTimer = [NSTimer scheduledTimerWithTimeInterval:10.0
+                                                                   target:self
+                                                                 selector:@selector(ensureSilentAudioRunning)
+                                                                 userInfo:nil
+                                                                  repeats:YES];
     }
 }
 
